@@ -8,3 +8,7 @@ with zipfile.ZipFile(io.BytesIO(raw)) as z:
   assert not p.is_absolute() and '..' not in p.parts
  z.extractall(root/'app')
 print('Verified original V7 archive')
+
+# Apply the annual creative release and run its offline verification.
+import runpy
+runpy.run_path(str(root/'annual_upgrade.py'),run_name='__main__')
