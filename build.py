@@ -435,3 +435,342 @@ assert {c['date'] for c in r['campaigns']}=={x['date'] for x in DATA['calendar20
 print('CALENDAR_2027_VERIFIED: 48 review drafts, four per month, 12 Payday and 12 double-date campaigns, 96 bilingual renders; stable calendar and no Brevo writes.',flush=True)
 '''
 subprocess.run([sys.executable,'-c',test],cwd=app,check=True)
+
+MEDIA_UI="(function mediaUI(){\n  let group='B2C',kind='All assets',query='',pickerKind='Recommended',pickerQuery='',pickerGroup='',limit=30;\n  const previousSetGroup=window.selectMediaGroup,prevMediaSubmit=mediaSubmit;\n  const mediaKinds=['All assets','Park photo','Campaign banner','Animated GIF','AI concept','Past email','Other'];\n  const cat=CREATIVE.mediaCatalog||[];\n  const byURL=new Map(cat.map(x=>[x.url,x]));\n  const oldPhoto=photoImage;\n  function rawPhotos(){\n    const items=new Map();\n    for(const p of cat)items.set(p.url,{...p});\n    for(const p of [...(S.media||[]),...historicalPhotos]){\n      if(!p.url)continue;\n      const a=items.get(p.url)||{};\n      const matched=byURL.get(p.url)||cat.find(x=>x.original===p.original&&p.original);\n      items.set(p.url,{...matched,...a,...p,kind:matched?.kind||p.kind||(p.fromCampaign?'Past email':'Other'),tags:matched?.tags||p.tags||[],audience:p.audience||matched?.audience||'Unclassified'});\n    }\n    return [...items.values()];\n  }\n  function belongs(p,g){return g==='All'||g===p.audience||(['Agents','B2C'].includes(g)&&p.audience==='Shared')}\n  function match(p,q){return !q.trim()||[p.name,p.kind,p.audience,...(p.tags||[])].join(' ').toLowerCase().includes(q.trim().toLowerCase())}\n  function weight(p){\n    if(!editor)return 0;\n    const key=editor.creativeKey||'',base=editor.baseKey||CREATIVE.topics.find(t=>t.key===key)?.baseKey||key;\n    if(p.concept)return -100;\n    if(p.campaignKey===key)return p.kind==='Animated GIF'?105:100;\n    if(p.url===editor.image)return 95;\n    const tags=p.tags||[];\n    return (tags.includes(base)?70:0)+(p.kind==='Park photo'?20:0)+(p.kind==='Animated GIF'?10:0)+(p.audience===editor.audience?5:0);\n  }\n  allPhotos=function(){\n    let items=rawPhotos();\n    if(page==='editor'&&editor){\n      const g=pickerGroup||editor.audience;\n      return items.filter(p=>belongs(p,g)&&match(p,pickerQuery)&&(pickerKind==='All assets'||pickerKind==='Recommended'&&!p.concept||p.kind===pickerKind)).sort((a,b)=>weight(b)-weight(a)||a.name.localeCompare(b.name));\n    }\n    return items.filter(p=>belongs(p,group)&&match(p,query)&&(kind==='All assets'||p.kind===kind)).sort((a,b)=>({ 'Campaign banner':0,'Animated GIF':1,'Park photo':2,'AI concept':3,'Past email':4,'Other':5}[a.kind]??9)-({'Campaign banner':0,'Animated GIF':1,'Park photo':2,'AI concept':3,'Past email':4,'Other':5}[b.kind]??9)||a.name.localeCompare(b.name));\n  };\n  photoImage=function(p){\n    if(!p.url)return oldPhoto(p);\n    return `<img loading=\"lazy\" decoding=\"async\" src=\"${esc(safeUrl(p.url))}\" alt=\"${esc(p.name)}\" onerror=\"this.hidden=true;this.parentElement.classList.add('missing');this.parentElement.setAttribute('title','Image unavailable; check URL')\">`;\n  };\n  function tabs(value,options,fn){return `<div class=\"media-tabs\">${options.map(k=>`<button class=\"${k===value?'primary':'secondary'}\" onclick=\"${fn}('${esc(k)}')\">${esc(k)}</button>`).join('')}</div>`}\n  function cards(items,picker){\n    return items.slice(0,picker?48:limit).map((p,i)=>`<article class=\"card asset-v2\"><div class=\"media-photo asset-v2-image\">${photoImage(p)}<span class=\"asset-kind\">${esc(p.kind)}</span></div><div class=\"asset-v2-copy\"><h3>${esc(p.name)}</h3><small>${esc(p.audience)}${p.concept?' · Not real park photography':p.credit?' · '+esc(p.credit):''}</small>${p.concept?'<p class=\"asset-caution\">AI illustration · review before use</p>':''}<div class=\"asset-v2-actions\">${picker?`<button class=\"primary\" onclick=\"chooseMediaV2(${i})\">Use image</button>`:`<button onclick=\"copyPhoto(${i})\">Copy URL</button><button onclick=\"mediaVerify(${i})\">Check URL</button><button onclick=\"moveMedia(${i})\">Assign</button>`}</div></div></article>`).join('');\n  }\n  window.mediaGroupV2=g=>{group=g;limit=30;if(previousSetGroup)previousSetGroup(g);else render()};\n  window.mediaKindV2=k=>{kind=k;limit=30;render()};\n  window.mediaSearchV2=q=>{query=q;limit=30;const e=$('#mediaResultsV2');if(e)e.innerHTML=results()};\n  window.moreMediaV2=()=>{limit+=30;const e=$('#mediaResultsV2');if(e)e.innerHTML=results()};\n  function results(){\n    const items=allPhotos();\n    return `<p class=\"muted\">${items.length} matching images · ${Math.min(items.length,limit)} shown</p><div class=\"grid media-grid full-media\">${cards(items,false)}</div>${items.length>limit?'<button class=\"secondary\" style=\"margin-top:14px\" onclick=\"moreMediaV2()\">Show more images</button>':''}${!items.length?'<div class=\"empty\">No matching images. Try a different category or search.</div>':''}`;\n  }\n  mediaPage=function(){\n    return title('Media library','Campaign artwork, authentic park photographs, GIFs and clearly labeled AI concepts.',`<div class=\"right\"><button onclick=\"mediaHistory()\">Import previous email images</button><button class=\"primary\" onclick=\"mediaAdd()\">+ Add image</button></div>`)+`<div class=\"media-v2-header\"><div class=\"media-stat\"><b>${cat.length}</b><small>Packaged assets</small></div><div class=\"media-stat\"><b>48</b><small>Campaign banners</small></div><div class=\"media-stat\"><b>29</b><small>Animated GIFs</small></div><div class=\"media-stat\"><b>8</b><small>AI concepts</small></div></div><section class=\"card\"><div class=\"section\"><h2>Audience collection</h2><small>Shared photographs can be used by both teams</small></div>${tabs(group,['B2C','Agents','Shared','Unclassified','All'],'mediaGroupV2')}<div class=\"section\" style=\"margin-top:15px\"><h2>Asset type</h2></div>${tabs(kind,mediaKinds,'mediaKindV2')}<input type=\"search\" class=\"search\" style=\"margin-top:14px;width:100%\" placeholder=\"Search Songkran, Ghostbusters, Payday, family, venue…\" value=\"${esc(query)}\" oninput=\"mediaSearchV2(this.value)\"></section><div class=\"notice\" style=\"margin:14px 0\">All 48 planned campaigns have individually matched hero artwork and supporting photographs. AI concepts are separately marked, not used as real park imagery by default.</div><div id=\"mediaResultsV2\">${results()}</div>`;\n  };\n  function pickerResults(){\n    const items=allPhotos();return `<p class=\"muted\">${items.length} matching images${items.length>48?' · First 48 shown; narrow your search':''}</p><div class=\"grid media-grid\">${cards(items,true)}</div>${!items.length?'<div class=\"empty\">Try another category or search.</div>':''}`;\n  }\n  window.setPickerKindV2=k=>{pickerKind=k;assetPicker()};\n  window.setPickerGroupV2=g=>{pickerGroup=g;assetPicker()};\n  window.searchPickerV2=q=>{pickerQuery=q;const e=$('#pickerResultsV2');if(e)e.innerHTML=pickerResults()};\n  window.chooseMediaV2=i=>{\n    let p=allPhotos()[i];if(!p)return;\n    if(p.concept&&!confirm('This is AI-generated concept artwork, not an actual Aquaverse photo. Use the clearly labeled illustration?'))return;\n    chooseImage(i);\n    pickerKind='Recommended';pickerQuery='';pickerGroup='';\n  };\n  assetPicker=function(){\n    if(!editor)return;\n    const g=pickerGroup||editor.audience;\n    modal(`<div class=\"section\"><div><h2>Choose campaign image</h2><small>Recommended for ${esc(editor.planTitle||editor.headline||editor.audience)} · ${esc(g)}</small></div><button class=\"ghost\" onclick=\"closeModal()\">✕</button></div>${tabs(g,['B2C','Agents','Shared','All'],'setPickerGroupV2')}${tabs(pickerKind,['Recommended',...mediaKinds],'setPickerKindV2')}<input type=\"search\" style=\"width:100%;margin:12px 0\" placeholder=\"Search by event, attraction, campaign or media type…\" value=\"${esc(pickerQuery)}\" oninput=\"searchPickerV2(this.value)\"><div class=\"right\"><button onclick=\"loadPastMedia()\">Find images from sent emails</button></div><div id=\"pickerResultsV2\">${pickerResults()}</div><form style=\"margin-top:16px\" onsubmit=\"event.preventDefault();useImageUrl(this.url.value)\"><div class=\"field\"><label>Public image URL</label><input name=\"url\" type=\"url\" required placeholder=\"https://...jpg\"></div><button class=\"primary\">Use public URL</button></form>`);\n  };\n  mediaSubmit=async function(f){await prevMediaSubmit(f);group=f.group.value;kind='All assets';query='';render()};\n  const style=document.createElement('style');\n  style.textContent='.media-v2-header{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin-bottom:16px}.media-stat{background:white;border:1px solid #dbe4ed;border-radius:10px;padding:14px;display:flex;flex-direction:column;gap:4px}.media-stat b{font-size:28px;color:#16364d}.media-stat small{font-size:12px;color:#64778a}.media-tabs{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0}.media-tabs button{font-size:12px;min-height:34px}.asset-v2{padding:0!important;overflow:hidden;min-width:0;display:flex;flex-direction:column}.asset-v2-image{position:relative;aspect-ratio:16/9;height:auto!important;overflow:hidden;border-radius:0!important;background:#e8eef4}.asset-v2-image img{width:100%;height:100%;object-fit:cover;display:block}.asset-kind{position:absolute;left:8px;top:8px;background:rgba(19,38,61,.9);color:#fff;border-radius:4px;font-size:10px;font-weight:600;padding:5px 7px}.asset-v2-copy{padding:13px;display:flex;flex-direction:column;flex:1}.asset-v2-copy h3{font-size:14px;line-height:1.35;margin:0 0 5px;overflow-wrap:anywhere}.asset-v2-copy small{font-size:11px;color:#64778a;line-height:1.4;overflow-wrap:anywhere}.asset-v2-actions{display:flex;gap:6px;flex-wrap:wrap;padding-top:13px;margin-top:auto}.asset-v2-actions button{font-size:11px;padding:7px 8px}.asset-caution{font-size:11px;color:#8d5424;margin:7px 0 0}@media(max-width:670px){.media-v2-header{grid-template-columns:repeat(2,minmax(0,1fr))}}';\n  document.head.appendChild(style);\n})();"
+
+# MEDIA RELEASE: individually themed campaign artwork + review-only concept library.
+import io, zipfile, hashlib, base64, math
+from PIL import Image, ImageOps, ImageDraw, ImageFont, ImageEnhance
+app=root/'app'/'Aquaverse-Email-Studio-V7'
+public=app/'public-media'
+archive=base64.b64decode(''.join(p.read_text() for p in sorted((root/'media-package').glob('*.b64'))),validate=True)
+assert hashlib.sha256(archive).hexdigest()=='822c232916d05ffce58f8de108fa96e02f4c3124f919e586332add971bf18361'
+concepts={
+ 'family':('Family splash · AI concept','B2C',['family','school-holiday','birthday','children']),
+ 'songkran':('Songkran festival · AI concept','B2C',['songkran','wan-lai','summer']),
+ 'supernatural':('Supernatural water adventure · AI concept','B2C',['ghostbusters','halloween','thrill-guide']),
+ 'jungle':('Jungle adventure · AI concept','B2C',['jumanji','movie-week','friends']),
+ 'corporate':('Corporate outing · AI concept','Agents',['agent-corporate','agent-mice','agent-team','agent-celebration']),
+ 'halloween':('Halloween celebration · AI concept','B2C',['halloween']),
+ 'parents':('Family appreciation · AI concept','B2C',['parent-day','family']),
+ 'festive':('Festive season · AI concept','B2C',['festive','new-year','valentine'])
+}
+def font(size,bold=False):
+ for n in ('DejaVuSans-Bold.ttf' if bold else 'DejaVuSans.ttf','LiberationSans-Bold.ttf' if bold else 'LiberationSans-Regular.ttf'):
+  try:return ImageFont.truetype(n,size)
+  except OSError:pass
+ return ImageFont.load_default(size=size)
+def fit_font(draw,text,limit,size,bold=True):
+ while size>14:
+  f=font(size,bold)
+  if draw.textlength(text,font=f)<=limit:return f
+  size-=2
+ return font(14,bold)
+host='https://'+os.getenv('RENDER_EXTERNAL_HOSTNAME','aquaverse-email-studio-2027.onrender.com')+'/media/'
+catalog=[]
+def add(name,file,group,kind,tags,**kw):
+ catalog.append({'name':name,'url':host+file,'original':host+file,'file':file,'audience':group,'kind':kind,'tags':tags,'verified':True,**kw})
+# Label the actual illustration pixels, so the warning cannot disappear when
+# an artwork is reused in a template or downloaded from the media library.
+with zipfile.ZipFile(io.BytesIO(archive)) as z:
+ assert set(z.namelist())=={'concept-'+k+'.jpg' for k in concepts}
+ for k,(label,group,tags) in concepts.items():
+  file='concept-'+k+'.jpg'
+  with Image.open(io.BytesIO(z.read(file))) as original:
+   im=original.convert('RGB')
+  assert im.size==(1120,630)
+  draw=ImageDraw.Draw(im)
+  draw.rectangle((0,580,1120,630),fill='#172334')
+  draw.text((20,590),'AI-GENERATED CONCEPT  |  NOT AN ACTUAL PARK OR EVENT PHOTO',font=fit_font(draw,'AI-GENERATED CONCEPT  |  NOT AN ACTUAL PARK OR EVENT PHOTO',1080,24),fill='white')
+  im.save(public/file,quality=87,optimize=True,progressive=True)
+  add(label,file,group,'AI concept',tags,concept=True,credit='AI-generated concept illustration; review before use')
+# Retain real, previously sourced Aquaverse photographs and accurate captions.
+manifest=json.loads((app/'image-manifest.json').read_text(encoding='utf-8'))
+photo_tags={
+ 'ghostbusters':['ghostbusters','thrill-guide','halloween','movie-week'],
+ 'family':['family','school-holiday','birthday','children','halloween','parent-day'],
+ 'jumanji':['jumanji','movie-week','thrill-guide','friends'],
+ 'park-action':['summer','songkran','wan-lai','weekend','friends','payday','park'],
+ 'park':['family','return','parent-day','visit-guide','festive','new-year','valentine','park'],
+ 'wavepool':['songkran','wan-lai','wave','summer','park','weekend','festive'],
+ 'slides':['wave','summer','friends','family','school-holiday','movie-week'],
+ 'corporate':['agent-corporate','agent-incentive','agent-team','agent-mice'],
+ 'team':['agent-team','agent-incentive','agent-thrills','agent-dmc'],
+ 'venue':['agent-mice','agent-celebration','agent-corporate','agent-hotel'],
+ 'group':['agent-family','agent-school','agent-coach','agent-proposal','agent-itinerary','agent-reactivate']
+}
+actual_names={'slides':'Guests floating in the Aquaverse wave pool','team':'Gran Turismo group go-kart experience','jumanji':'Jumanji themed entrance'}
+for url,k in manifest['sources'].items():
+ v=manifest['photos'][k]
+ group='Agents' if k in ('corporate','team','venue','group') else 'Shared' if k in ('park','park-action','wavepool') else 'B2C'
+ add(actual_names.get(k,v['name']),v['file'],group,'Park photo',photo_tags[k],original=url,bundledImage=k,credit='Existing Aquaverse marketing photograph')
+for filename,group,tags in [('movie-adventure.gif','B2C',['ghostbusters','jumanji','movie-week']),('family-splash.gif','B2C',['family','school-holiday','parent-day']),('weekend-wave.gif','B2C',['summer','weekend','songkran','friends']),('group-experience.gif','Agents',['agent-team','agent-corporate','agent-incentive']),('event-venues.gif','Agents',['agent-mice','agent-celebration','agent-corporate'])]:
+ add(filename[:-4].replace('-',' ').title(),filename,group,'Animated GIF',tags,credit='Animated from existing Aquaverse photographs')
+# Match the real photographs to the campaign's subject, not only its audience.
+p=app/'creative.json';D=json.loads(p.read_text(encoding='utf-8'))
+previous=deepcopy(D['topics'])
+bykey={t['key']:t for t in D['topics']}
+def theme_for(t):
+ k=t.get('baseKey',t['key'])
+ if k in ('payday','double-date','offer') or t.get('template')=='Promotion':return 'sale'
+ if t['audience']=='Agents':return 'agent'
+ return k
+def photos_for(t):
+ k=theme_for(t)
+ specific={
+  'jumanji':['jumanji','ghostbusters','park-action','park'],
+  'ghostbusters':['ghostbusters','slides','family','park-action'],
+  'halloween':['family','ghostbusters','park','slides'],
+  'songkran':['park-action','wavepool','slides','park'],
+  'family':['family','park','slides','park-action'],
+  'school-holiday':['family','park-action','park','slides'],
+  'parent-day':['park','family','wavepool','slides'],
+  'birthday':['family','park','park-action','slides'],
+  'valentine':['park','slides','wavepool','park-action'],
+  'summer':['park-action','wavepool','ghostbusters','slides'],
+  'wave':['wavepool','slides','park-action','park'],
+  'friends':['park-action','ghostbusters','slides','park'],
+  'movie-week':['ghostbusters','jumanji','family','slides'],
+  'thrill-guide':['ghostbusters','jumanji','park-action','slides'],
+  'visit-guide':['park','wavepool','family','park-action'],
+  'return':['park','family','ghostbusters','park-action'],
+  'festive':['wavepool','family','park','park-action'],
+  'new-year':['park-action','family','park','wavepool'],
+  'sale':['park-action','family','ghostbusters','wavepool'],
+  'park':['park','ghostbusters','family','wavepool'],
+  'long-weekend':['park-action','park','slides','family'],
+  'weekend':['slides','park-action','family','park'],
+ }
+ if k=='agent':
+  b=t.get('baseKey',t['key'])
+  if b in ('agent-corporate','agent-mice','agent-celebration'):return ['venue','corporate','group','team']
+  if b in ('agent-incentive','agent-team','agent-thrills'):return ['team','corporate','group','venue']
+  return ['group','venue','corporate','team']
+ keys=specific.get(k,['park-action','family','park','wavepool'])
+ if k=='sale':
+  m=int(t.get('month') or 1)
+  keys={1:['family','park-action','park','wavepool'],2:['park','family','slides','wavepool'],3:['park-action','slides','wavepool','family'],4:['wavepool','park-action','slides','family'],5:['family','park','park-action','slides'],6:['ghostbusters','park-action','jumanji','wavepool'],7:['park-action','family','slides','park'],8:['park','family','slides','wavepool'],9:['ghostbusters','jumanji','park-action','family'],10:['family','ghostbusters','park','slides'],11:['park-action','park','wavepool','ghostbusters'],12:['wavepool','family','park-action','park']}[m]
+ return keys
+def pic_url(k):return host+manifest['photos'][k]['file']
+def caption(k,lang):
+ if lang=='EN':return actual_names.get(k,manifest['photos'][k]['name'])
+ return {'family':'โซน Hotel Transylvania','ghostbusters':'เครื่องเล่น Ghostbusters','jumanji':'ทางเข้าโซน Jumanji','park-action':'สนุกกับสวนน้ำ Aquaverse','park':'บรรยากาศเที่ยว Aquaverse','wavepool':'สระคลื่น Aquaverse','slides':'สนุกกับสระคลื่น','corporate':'กิจกรรมกลุ่ม','team':'กิจกรรมโกคาร์ท Gran Turismo','venue':'พื้นที่รับประทานอาหารและจัดกิจกรรม','group':'บรรยากาศเที่ยวเป็นกลุ่ม'}[k]
+# Each planned send receives a unique art-directed photo banner. All text is
+# evergreen or an event label; no unapproved prices, vouchers or opening hours.
+colors=['#0d3b65','#c74641','#007f9d','#075d8a','#216c54','#243a68','#136d87','#ab596c','#075a87','#352257','#b44b25','#163f5f']
+accent=['#ffe079','#ffd3b1','#fbe773','#65e6f3','#dbf39a','#f7d47d','#a2f2eb','#ffddd7','#ffe57f','#ffac47','#ffe094','#ffe4a7']
+event_words={
+ 'family':['FAMILY','ADVENTURES'],'jumanji':['JUMANJI','ADVENTURE'],'valentine':['TOGETHER','IS BETTER'],
+ 'long-weekend':['WEEKEND','ESCAPE'],'school-holiday':['SCHOOL','HOLIDAY'],'summer':['SUMMER','SPLASH'],
+ 'songkran':['SONGKRAN','SEASON'],'return':['WELCOME','BACK'],'ghostbusters':['GHOSTBUSTERS','ADVENTURE'],
+ 'friends':['BETTER','TOGETHER'],'movie-week':['MOVIE','WORLDS'],'parent-day':['FAMILY','TIME'],
+ 'visit-guide':['YOUR DAY','AT AQUAVERSE'],'halloween':['HALLOWEEN','SEASON'],'park':['PATTAYA','GETAWAY'],'festive':['FESTIVE','ADVENTURES']
+}
+def photo(k,w,h):
+ with Image.open(public/manifest['photos'][k]['file']) as original:
+  return ImageOps.fit(original.convert('RGB'),(w,h),method=Image.Resampling.LANCZOS,centering=(.5,.46))
+def banner(slot,t,photok,variant=0,w=1120,h=630):
+ month=int(slot['date'][5:7]);day=slot['date'][-2:];k=t.get('baseKey')
+ col=colors[month-1];ac=accent[month-1]; im=photo(photok,w,h).convert('RGBA')
+ # A full-bleed photo, with a gradient panel rather than a generic template.
+ # The photo stays recognizable, and the typography has a consistent safe zone.
+ overlay=Image.new('RGBA',(w,h),(0,0,0,0));od=ImageDraw.Draw(overlay)
+ from PIL import ImageColor
+ rgb=ImageColor.getrgb(col)
+ left=(month+variant)%2==1
+ for x in range(w):
+  pos=(w-1-x)/(w-1) if left else x/(w-1)
+  alpha=int(max(0,min(1,(pos-.22)/.55))**1.1*245)
+  od.line((x,0,x,h),fill=(*rgb,alpha))
+ im=Image.alpha_composite(im,overlay).convert('RGB');d=ImageDraw.Draw(im)
+ x=40 if left else w-int(w*.50); maxw=int(w*.45)
+ d.rounded_rectangle((x,36,x+min(205,maxw),69),radius=12,fill=ac)
+ tag='SHOPEE PAYDAY' if slot.get('payday') else 'SHOPPING CAMPAIGN' if slot.get('doubleDate') else '2027 CAMPAIGN'
+ d.text((x+13,43),tag,font=fit_font(d,tag,min(205,maxw)-26,18),fill=col)
+ if slot.get('payday'):words=['PAYDAY',date.fromisoformat(slot['date']).strftime('%B').upper()]
+ elif slot.get('doubleDate'):words=[f'{month}.{month}','TICKET SALE']
+ elif k=='songkran' and day=='17':words=['WAN LAI','PATTAYA']
+ elif k=='parent-day' and month==8:words=["MOTHER'S",'DAY']
+ elif k=='parent-day' and month==12:words=["FATHER'S",'DAY']
+ elif k=='family' and month==1:words=["CHILDREN'S",'DAY']
+ elif k=='festive' and day=='29':words=['HELLO','2028']
+ else:words=event_words.get(k,['AQUAVERSE','ADVENTURE'])
+ y=175
+ for i,word in enumerate(words):
+  f=fit_font(d,word,maxw,104 if i==0 and (slot.get('payday') or slot.get('doubleDate')) else 70)
+  d.text((x,y),word,font=f,fill=ac if i==0 else '#ffffff',stroke_width=0)
+  y+=f.size+8
+ d.line((x,min(y+16,470),x+min(maxw,240),min(y+16,470)),fill=ac,width=4)
+ d.text((x,503),'COLUMBIA PICTURES',font=fit_font(d,'COLUMBIA PICTURES',maxw,21),fill='white')
+ d.text((x,529),'AQUAVERSE',font=fit_font(d,'AQUAVERSE',maxw,39),fill='white')
+ return im
+by_slot={x['key']:x for x in D['calendar2027']}
+for t in D['topics']:
+ keys=photos_for(t)
+ # For real attraction features, use a specific real park photograph. For
+ # promotional calendar drafts, create their own distinct graphic banners.
+ t['image']=pic_url(keys[0]);t['imageAlt']=caption(keys[0],'EN');t['TH'].pop('image',None);t['TH']['imageAlt']=caption(keys[0],'TH')
+ slot=by_slot.get(t['key'])
+ if slot:
+  suffix=slot['date'][5:]
+  name='campaign-'+suffix
+  im=banner(slot,t,keys[0])
+  im.save(public/(name+'.jpg'),quality=88,optimize=True,progressive=True)
+  tag=[t.get('baseKey','park'),slot['kind'].lower(),slot['date'],slot['label']]
+  add(slot['date']+' · '+slot['label'],name+'.jpg','B2C','Campaign banner',tag,campaignKey=t['key'],credit='Designed with existing Aquaverse park photography')
+  t['image']=host+name+'.jpg';t['imageAlt']=slot['label']+' — artwork with Aquaverse photography';t['TH']['imageAlt']='ภาพประกอบแคมเปญ '+slot['thai']
+  if slot['kind']=='Sale':
+   frames=[]
+   for j,key in enumerate(keys[:3]):
+    frame=banner(slot,t,key,j).resize((720,405),Image.Resampling.LANCZOS)
+    frames.append(frame.quantize(colors=112))
+   frames[0].save(public/(name+'.gif'),save_all=True,append_images=frames[1:],duration=[1800,1800,1800],loop=0,optimize=True)
+   add(slot['date']+' · '+slot['label']+' · animated',name+'.gif','B2C','Animated GIF',tag,campaignKey=t['key'],credit='Animated from three existing Aquaverse photographs')
+   t['image']=host+name+'.gif'
+ elif t.get('template')=='Promotion':
+  # Keep a live animated option for the evergreen promotional library.
+  t['image']=host+'weekend-wave.gif'
+ # Select three additional images related to each email, rather than the same
+ # arbitrary pool across all topics. Keep every original editorial paragraph.
+ for lang,v in [('EN',t),('TH',t['TH'])]:
+  blocks=json.loads(v.get('blocks','[]'))
+  i=0
+  for b in blocks:
+   if b.get('type')=='image':
+    key=keys[1+(i%(len(keys)-1))]
+    b.update(url=pic_url(key),title=caption(key,lang),alt=caption(key,lang));i+=1
+  v['blocks']=json.dumps(blocks,ensure_ascii=False,separators=(',',':'))
+ t['mediaRevision']='2027-media-v2'
+# The exact eight requested generated images are also included as optional
+# labeled creative variants, not used as real park photography by default.
+concept_bases={'family':'family','songkran':'songkran','supernatural':'ghostbusters','jungle':'jumanji','corporate':'agent-corporate','halloween':'halloween','parents':'parent-day','festive':'festive'}
+concept_months={'family':1,'songkran':4,'supernatural':6,'jungle':1,'corporate':None,'halloween':10,'parents':8,'festive':12}
+for k,(label,group,tags) in concepts.items():
+ t=deepcopy(bykey[concept_bases[k]])
+ t.update(key='media-concept-'+k,baseKey=concept_bases[k],label='Illustrated concept · '+label,manualOnly=True,month=concept_months[k],image=host+'concept-'+k+'.jpg',imageAlt='AI-generated concept illustration, not a photograph of Aquaverse',mediaRevision='2027-media-v2')
+ t['TH'].pop('image',None);t['TH']['imageAlt']='ภาพแนวคิดสร้างด้วย AI ไม่ใช่ภาพถ่ายจริงของสวนน้ำ'
+ t.pop('plannedDate',None)
+ D['topics'].append(t)
+D['mediaCatalog']=catalog
+p.write_text(json.dumps(D,ensure_ascii=False,separators=(',',':')),encoding='utf-8')
+# Save a compact manifest for public serving and accurate media metadata.
+(app/'media-catalog.json').write_text(json.dumps(catalog,ensure_ascii=False,separators=(',',':')),encoding='utf-8')
+# Keep old defaults so only untouched image fields can be upgraded in an
+# existing local draft. Never overwrite remote/scheduled or customized copy.
+old_map={t['key']:{'EN':{'image':t.get('image'),'blocks':t.get('blocks')},'TH':{'image':t.get('TH',{}).get('image',t.get('image')),'blocks':t.get('TH',{}).get('blocks',t.get('blocks'))}} for t in previous}
+(app/'old-media-defaults.json').write_text(json.dumps(old_map,ensure_ascii=False,separators=(',',':')),encoding='utf-8')
+p=app/'planner.py';src=p.read_text(encoding='utf-8')
+migration="""def refresh_untouched_media(s):
+ old=json.loads((pathlib.Path(__file__).parent/'old-media-defaults.json').read_text(encoding='utf-8'))
+ topics={t['key']:t for t in DATA['topics']}
+ def normalized(u):
+  return next((m['url'] for m in s.get('media',[]) if m.get('original')==u),u)
+ for c in s.get('campaigns',[]):
+  if c.get('remoteId') or c.get('rawHtml') or c.get('status') not in ('Review','Draft') or c.get('mediaRevision')=='2027-media-v2':continue
+  key=c.get('creativeKey');lang=c.get('language','EN')
+  if key not in old or key not in topics:continue
+  prev=old[key].get(lang,old[key]['EN']);fresh=creative(c['audience'],0,lang,key)
+  if normalized(c.get('image'))==normalized(prev['image']):
+   c['image']=fresh['image'];c['imageAlt']=fresh.get('imageAlt','Aquaverse')
+  try:
+   existing=json.loads(c.get('blocks') or '[]');before=json.loads(prev.get('blocks') or '[]');after=json.loads(fresh.get('blocks') or '[]')
+   if len(existing)==len(before)==len(after):
+    for a,b,d in zip(existing,before,after):
+     if a.get('type')==b.get('type')==d.get('type')=='image' and normalized(a.get('url'))==normalized(b.get('url')) and a.get('title')==b.get('title'):
+      a.update(url=d['url'],title=d['title'],alt=d.get('alt',d['title']))
+    c['blocks']=json.dumps(existing,ensure_ascii=False)
+  except (TypeError,ValueError,KeyError):pass
+  c['mediaRevision']='2027-media-v2'
+
+"""
+src=rep(src,'def generate(s,dt=None):',migration+'def generate(s,dt=None):')
+src=rep(src," dt=dt or now();cfg=s['settings'];result=[]"," dt=dt or now();cfg=s['settings'];result=[];refresh_untouched_media(s)")
+p.write_text(src,encoding='utf-8')
+# The catalog is part of the deployment, so it survives free-service restarts.
+# Merge metadata without undoing operator-selected categories for saved images.
+p=app/'hosted_fix.py';src=p.read_text(encoding='utf-8')
+src=rep(src,'  return s\n def classify',"""  catalog=json.loads((ROOT/'media-catalog.json').read_text(encoding='utf-8'))
+  existing={m.get('url'):m for m in s['media']}
+  for row in catalog:
+   if row['url'] in existing:
+    current=existing[row['url']]
+    for k,v in row.items():
+     if k!='audience' or not current.get(k):current[k]=v
+   else:s['media'].append(dict(row))
+  return s
+ def classify""")
+p.write_text(src,encoding='utf-8')
+# Expose only the packaged and checked image files, never user workspace state.
+p=root/'start.py';src=p.read_text(encoding='utf-8')
+src=rep(src,"        if path in {'/media/'+name+'.gif'", """        if path.startswith('/media/'):
+            name=path[len('/media/'):]
+            catalog=json.loads((root/'media-catalog.json').read_text(encoding='utf-8'))
+            allowed={x['file'] for x in catalog}
+            if name in allowed and re.fullmatch(r'[a-z0-9-]+\\.(jpg|gif)',name):
+                raw=(root/'public-media'/name).read_bytes()
+                self.send_response(200)
+                self.send_header('Content-Type','image/gif' if name.endswith('.gif') else 'image/jpeg')
+                self.send_header('Content-Length',str(len(raw)))
+                self.send_header('Cache-Control','public, max-age=86400')
+                self.send_header('X-Content-Type-Options','nosniff')
+                self.end_headers()
+                self.wfile.write(raw)
+                return
+        if path in {'/media/'+name+'.gif'""")
+p.write_text(src,encoding='utf-8')
+# Start wrapper imports re explicitly for the allowlist.
+if 'import re' not in src.split('class Hosted')[0]:
+ src='import re\n'+src;p.write_text(src,encoding='utf-8')
+p=app/'index.html';src=p.read_text(encoding='utf-8')
+a=src.index('const CREATIVE=')+len('const CREATIVE=')
+_,n=json.JSONDecoder().raw_decode(src[a:]);src=src[:a]+json.dumps(D,ensure_ascii=False,separators=(',',':')).replace('</','<\\/')+src[a+n:]
+marker="init();document.addEventListener('keydown'"
+src=rep(src,marker,MEDIA_UI+'\n'+marker)
+p.write_text(src,encoding='utf-8')
+# Every new asset is verified for a decodable image, usable aspect ratio and
+# email-safe file size. Actual template renders are validated separately.
+assert len(catalog)==96,len(catalog)
+assert len({x['file'] for x in catalog})==len(catalog)
+assert Counter(x['kind'] for x in catalog)=={'Park photo':11,'AI concept':8,'Animated GIF':29,'Campaign banner':48}
+for x in catalog:
+ path=public/x['file']
+ assert path.stat().st_size<2000000,(x['file'],path.stat().st_size)
+ with Image.open(path) as im:
+  assert im.width>=600 and im.height>=200,(x['file'],im.size)
+  if x['kind']=='Animated GIF':assert im.n_frames==3,x['file']
+  im.verify()
+test=r'''
+from collections import Counter
+from html.parser import HTMLParser
+from pathlib import Path
+import json,tempfile
+import planner,server,legacy
+from creative import DATA,creative,render
+catalog={x['url']:x for x in DATA['mediaCatalog']}
+class Scan(HTMLParser):
+ def __init__(self,h):super().__init__();self.images=[];self.feed(h)
+ def handle_starttag(self,tag,attrs):
+  if tag=='img':self.images.append(dict(attrs).get('src'))
+for t in DATA['topics']:
+ for lang in ('EN','TH'):
+  c=creative(t['audience'],0,lang,t['key'])
+  h=render(c);p=Scan(h)
+  assert '{{ unsubscribe }}' in h and '[[extras]]' not in h and len(h.encode())<100000
+  assert len(set(p.images))>=4,(t['key'],lang,p.images)
+  assert all(u in catalog for u in p.images),(t['key'],p.images)
+  assert not any(catalog[u].get('concept') for u in p.images) or t['key'].startswith('media-concept-')
+s=planner.default_state()
+made=planner.generate(s)
+assert len(made)==48
+assert len({c['image'] for c in made})==48
+assert sum(c['image'].endswith('.gif') for c in made)==24
+assert not planner.generate(s)
+server.STATE=Path(tempfile.mkdtemp())/'state.json'
+legacy.KEY='';legacy.SEND_ENABLED=False
+state=server.state()
+assert len(state['campaigns'])==48
+assert len({x['url'] for x in state['media'] if x.get('kind')})==96
+assert all(x['status']=='Review' and not x.get('remoteId') for x in state['campaigns'])
+print('MEDIA_RELEASE_VERIFIED: 96 checked public assets; 48 unique calendar heroes; 24 campaign-specific GIFs; 8 marked concept variants; no Brevo writes.',flush=True)
+'''
+subprocess.run([sys.executable,'-c',test],cwd=app,check=True)
