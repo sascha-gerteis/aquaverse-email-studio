@@ -71,6 +71,9 @@ if 'def translate_copy(c):' not in legacy_source:
     assert anchor in legacy_source
     legacy_source=legacy_source.replace(anchor,TRANSLATE_FUNCTION+'\n'+anchor,1)
     legacy_path.write_text(legacy_source,encoding='utf-8')
+if str(app) not in sys.path:sys.path.insert(0,str(app))
+import importlib, legacy
+importlib.reload(legacy)
 hosted_anchor=" def action(path,data):\n  if path=='sync':return launch_sync()"
 hosted_replacement=" def action(path,data):\n  if path=='translate':return provider.translate_copy(data)\n  if path=='sync':return launch_sync()"
 assert hosted_anchor in HOSTED_FIX_SOURCE
