@@ -69,10 +69,10 @@ legacy_source=legacy_path.read_text(encoding='utf-8')
 if 'def translate_copy(c):' not in legacy_source:
     anchor='def ai_copy(c):'
     assert anchor in legacy_source
-    legacy_source=legacy_source.replace(anchor,TRANSLATE_FUNCTION+'\\n'+anchor,1)
+    legacy_source=legacy_source.replace(anchor,TRANSLATE_FUNCTION+'\n'+anchor,1)
     legacy_path.write_text(legacy_source,encoding='utf-8')
-hosted_anchor=" def action(path,data):\\n  if path=='sync':return launch_sync()"
-hosted_replacement=" def action(path,data):\\n  if path=='translate':return provider.translate_copy(data)\\n  if path=='sync':return launch_sync()"
+hosted_anchor=" def action(path,data):\n  if path=='sync':return launch_sync()"
+hosted_replacement=" def action(path,data):\n  if path=='translate':return provider.translate_copy(data)\n  if path=='sync':return launch_sync()"
 assert hosted_anchor in HOSTED_FIX_SOURCE
 HOSTED_FIX_SOURCE=HOSTED_FIX_SOURCE.replace(hosted_anchor,hosted_replacement,1)
 
