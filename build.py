@@ -71,7 +71,7 @@ if 'def translate_copy(c):' not in legacy_source:
     assert anchor in legacy_source
     legacy_source=legacy_source.replace(anchor,TRANSLATE_FUNCTION+'\n'+anchor,1)
     legacy_path.write_text(legacy_source,encoding='utf-8')
-import sys, importlib, os
+import sys, importlib, os, json
 if str(app) not in sys.path:sys.path.insert(0,str(app))
 sys.modules.pop('legacy',None)
 import legacy
