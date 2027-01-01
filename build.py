@@ -143,7 +143,7 @@ edit_file('hosted_fix.py',fix_sync)
 def fix_server(s):
  s=rep(s,'import image_host','import image_host\nimport release_helpers as final')
  s=rep(s,"st=(a.get('statistics') or {}).get('globalStats') or {}; recipients=", "st=final.stats(a); recipients=")
- s=rep(s,"cfg['agentAudience'] and cfg['b2cAudience'] and cfg['agentAudience']!=cfg['b2cAudience']", "any(final.permitted(a) for a in s.get('audiences',[]))")
+ s=rep(s,"cfg.get('agentAudience') and cfg.get('b2cAudience') and cfg['agentAudience']!=cfg['b2cAudience']", "any(final.permitted(a) for a in s.get('audiences',[]))")
  s=rep(s,"if not cfg['b2cAudience'] or not cfg['agentAudience'] or cfg['b2cAudience']==cfg['agentAudience'] or not {cfg['b2cAudience'],cfg['agentAudience']}<=valid:raise AppError('Map distinct permission-based customer and agent audiences first.')","if not any(final.permitted(a) for a in s['audiences']):raise AppError('No approved recipient segment available.')")
  s=rep(s,"if cfg['b2cAudience'] and cfg['b2cAudience']==cfg['agentAudience']:raise AppError('B2C and Agents must use different audiences.')","if False:raise AppError('Invalid mapping.')")
  a=s.index("   cfg=s['settings']; expected=",s.index("  elif path=='publish':"));b=s.index("   if c.get('template')=='Promotion'",a)
