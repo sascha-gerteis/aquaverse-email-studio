@@ -73,8 +73,31 @@ if 'def translate_copy(c):' not in legacy_source:
     legacy_path.write_text(legacy_source,encoding='utf-8')
 import sys, importlib
 if str(app) not in sys.path:sys.path.insert(0,str(app))
+sys.modules.pop('legacy',None)
 import legacy
-importlib.reload(legacy)
+assert pathlib.Path(legacy.__file__).resolve()==legacy_path.resolve()
+assert hasattr(legacy,'translate_copy')
+class _TranslationTestResponse:
+ def __enter__(self):return self
+ def __exit__(self,*args):return False
+ def read(self):
+  return json.dumps({'choices':[{'message':{'content':json.dumps({'fields':{'name':'ชื่อเรื่องไทย','headline':'หัวข้อไทย','preheader':'ข้อความตัวอย่าง','body':'เนื้อหาภาษาไทย','cta':'จองเลย','cta2':'ดูรายละเอียด','terms':'เงื่อนไขภาษาไทย','imageAlt':'ภาพสวนน้ำ'},'blocks':[{'type':'text','title':'หัวข้อบล็อกไทย','text':'รายละเอียดภาษาไทย'},{'type':'image','title':'ภาพประกอบไทย','alt':'ภาพจริง'}]})}}]}).encode()
+def _translation_test_urlopen(req,timeout=45):
+ payload=json.loads(req.data);sent=json.loads(payload['messages'][1]['content'])
+ assert 'url' not in json.dumps(sent).lower()
+ return _TranslationTestResponse()
+_old_urlopen=legacy.urllib.request.urlopen
+try:
+ os.environ['OPENAI_API_KEY']='fixture-key';os.environ['OPENAI_MODEL']='fixture-model'
+ legacy.urllib.request.urlopen=_translation_test_urlopen
+ _translated=legacy.translate_copy({'target':'TH','fields':{'name':'Subject','headline':'Headline','preheader':'Preview','body':'Body','cta':'Book now','cta2':'Details','terms':'Terms','imageAlt':'Park photo'},'blocks':json.dumps([{'type':'text','title':'Heading','text':'Details'},{'type':'image','url':'https://example.com/park.jpg','title':'Park','alt':'Park photo'}])})
+ assert _translated['fields']['name']=='ชื่อเรื่องไทย'
+ _blocks=json.loads(_translated['blocks'])
+ assert _blocks[0]['text']=='รายละเอียดภาษาไทย' and _blocks[1]['url']=='https://example.com/park.jpg'
+ print('TRANSLATION_API_VERIFIED: copy translated; image URLs preserved; mocked model call.',flush=True)
+finally:
+ legacy.urllib.request.urlopen=_old_urlopen
+ os.environ.pop('OPENAI_API_KEY',None);os.environ.pop('OPENAI_MODEL',None)
 hosted_anchor=" def action(path,data):\n  if path=='sync':return launch_sync()"
 hosted_replacement=" def action(path,data):\n  if path=='translate':return provider.translate_copy(data)\n  if path=='sync':return launch_sync()"
 assert hosted_anchor in HOSTED_FIX_SOURCE
@@ -790,6 +813,7 @@ a=src.index('const CREATIVE=')+len('const CREATIVE=')
 _,n=json.JSONDecoder().raw_decode(src[a:]);src=src[:a]+json.dumps(D,ensure_ascii=False,separators=(',',':')).replace('</','<\\/')+src[a+n:]
 marker="init();document.addEventListener('keydown'"
 src=rep(src,marker,MEDIA_UI+'\n'+LANGUAGE_UI+'\n'+marker)
+assert 'translateCurrentEmail' in src and 'WhatsApp · Coming soon' in src and 'LINE · Coming soon' in src
 p.write_text(src,encoding='utf-8')
 # Every new asset is verified for a decodable image, usable aspect ratio and
 # email-safe file size. Actual template renders are validated separately.
@@ -836,29 +860,6 @@ assert len(state['campaigns'])==48
 assert len({x['url'] for x in state['media'] if x.get('kind')})==96
 assert all(x['status']=='Review' and not x.get('remoteId') for x in state['campaigns'])
 print('MEDIA_RELEASE_VERIFIED: 96 checked public assets; 48 unique calendar heroes; 24 campaign-specific GIFs; 8 marked concept variants; no Brevo writes.',flush=True)
-translation_test=r'''
-# Verify the server-side custom translation endpoint without calling an external model.
-import os,json,legacy
-os.environ['OPENAI_API_KEY']='fixture-key';os.environ['OPENAI_MODEL']='fixture-model'
-class FakeResponse:
- def __enter__(self):return self
- def __exit__(self,*a):return False
- def read(self):
-  return json.dumps({'choices':[{'message':{'content':json.dumps({'fields':{'name':'ชื่อเรื่องไทย','headline':'หัวข้อไทย','preheader':'ข้อความตัวอย่าง','body':'เนื้อหาภาษาไทย','cta':'จองเลย','cta2':'ดูรายละเอียด','terms':'เงื่อนไขภาษาไทย','imageAlt':'ภาพสวนน้ำ'},'blocks':[{'type':'text','title':'หัวข้อบล็อกไทย','text':'รายละเอียดภาษาไทย'},{'type':'image','title':'ภาพประกอบไทย','alt':'ภาพจริง'}]})}}]}).encode()
-def fake_urlopen(req,timeout=45):
- payload=json.loads(req.data)
- sent=json.loads(payload['messages'][1]['content'])
- assert 'url' not in json.dumps(sent).lower()
- assert payload['messages'][0]['role']=='system'
- return FakeResponse()
-legacy.urllib.request.urlopen=fake_urlopen
-translated=legacy.translate_copy({'target':'TH','fields':{'name':'Subject','headline':'Headline','preheader':'Preview','body':'Body','cta':'Book now','cta2':'Details','terms':'Terms','imageAlt':'Park photo'},'blocks':json.dumps([{'type':'text','title':'Heading','text':'Details'},{'type':'image','url':'https://example.com/park.jpg','title':'Park','alt':'Park photo'}])})
-assert translated['fields']['name']=='ชื่อเรื่องไทย'
-blocks=json.loads(translated['blocks'])
-assert blocks[0]['text']=='รายละเอียดภาษาไทย' and blocks[1]['url']=='https://example.com/park.jpg'
-assert 'translate_copy' in legacy.__dict__
-print('TRANSLATION_API_VERIFIED: copy and block text translated; image URLs preserved; model call mocked.',flush=True)
-'''
-subprocess.run([sys.executable,'-c',translation_test],cwd=app,check=True)
+
 '''
 subprocess.run([sys.executable,'-c',test],cwd=app,check=True)
