@@ -67,3 +67,251 @@ assert all(m=='GET' for _,m in calls)
 print('HOSTED_SYNC_FIX_VERIFIED: independent source errors, real segment selection, contact browsing, audience mapping, media categories and send lock. Mock provider only.',flush=True)
 '''
 subprocess.run([sys.executable,'-c',test],cwd=app,check=True)
+
+RELEASE_HELPERS="import math, urllib.parse, concurrent.futures\nimport legacy as provider\nALLOWED={'thai','2026'}\nMETRICS=('sent','delivered','uniqueViews','clickers','uniqueClicks','viewed','hardBounces','softBounces','unsubscriptions','complaints','trackableViews','opensRate','appleMppOpens','deferred')\ndef permitted(a):\n return a.get('kind')=='Segment' and str(a.get('name','')).strip().casefold() in ALLOWED\ndef name_allowed(a):\n return str(a.get('segmentName') or a.get('name') or '').strip().casefold() in ALLOWED\ndef stats(a):\n st=a.get('statistics') or {}\n def numbers(d):\n  return {k:v for k,v in (d or {}).items() if k in METRICS and isinstance(v,(int,float)) and not isinstance(v,bool) and math.isfinite(v) and v>=0}\n g=numbers(st.get('globalStats') or {})\n rows=st.get('campaignStats') or []\n meaningful=lambda d:any(d.get(k,0)>0 for k in ('sent','delivered','uniqueViews','clickers','hardBounces','softBounces'))\n if meaningful(g):return g\n if len(rows)==1 and meaningful(numbers(rows[0])):return numbers(rows[0])\n if str(a.get('status','')).lower()=='sent' and not meaningful(g):return {}\n return g\ndef segment_count(d,id):\n if isinstance(d.get('contactCount'),int) and d.get('countStatus') not in ('computing','pending'):return d['contactCount']\n return provider.brevo('contacts?'+urllib.parse.urlencode({'segmentId':id,'limit':1,'offset':0})).get('count')\ndef selected_segment(s,key,verify=False):\n rec=next((a for a in s.get('audiences',[]) if a['key']==key and permitted(a)),None)\n if not rec:raise provider.AppError('Choose the Thai or 2026 Brevo segment.')\n if verify:\n  id=int(key.split(':')[1]);d=provider.brevo('segments/'+str(id))\n  if not name_allowed(d):raise provider.AppError('The selected segment changed in Brevo. Refresh and select it again.')\n  n=segment_count(d,id)\n  if not isinstance(n,int) or n<=0:raise provider.AppError('Brevo did not confirm a non-empty recipient segment. Check its count before sending.')\n  return n\n return rec\ndef report(rid):\n raw=provider.brevo('emailCampaigns/'+str(rid)+'?statistics=globalStats&excludeHtmlContent=false')\n g=stats(raw)\n # A filtered report is authoritative; links are independent and optional.\n links={}\n try:links=(provider.brevo('emailCampaigns/'+str(rid)+'?statistics=linksStats&excludeHtmlContent=true').get('statistics') or {}).get('linksStats') or {}\n except provider.AppError:pass\n return raw,g,links\n"
+FINAL_UI="(function finishUI(){\n  const only=()=>S.audiences.filter(a=>a.kind==='Segment'&&['thai','2026'].includes(String(a.name).trim().toLowerCase()));\n  mappingOptions=function(value){return '<option value=\"\">Choose segment</option>'+only().map(a=>`<option value=\"${esc(a.key)}\" ${a.key===value?'selected':''}>${esc(a.name)}${a.count==null?' · count unavailable':' · '+fmt(a.count)+' contacts'}</option>`).join('')};\n  audOptions=function(a,value){return mappingOptions(value)};\n  const originalEditor=editorPage;\n  editorPage=function(){return originalEditor().replace('Brevo list or segment','Recipient segment').replace(/<div class=\"notice warn\">Select your default audience in[\\s\\S]*?<\\/div>/,'<div class=\"notice\">Choose Thai or 2026 for this email. The B2C/Agent design category does not determine recipients.</div>')};\n  audiences=function(){return title('Audiences','Only your two approved Brevo segments are shown. List-based campaigns are excluded.',`<button onclick=\"syncNow()\">Refresh Brevo</button>`)+`<div class=\"grid split\">${only().map(a=>`<section class=\"card\"><div class=\"section\"><h2>${esc(a.name)}</h2>${pill('Segment')}</div><b style=\"font-size:32px\">${a.count==null?'—':fmt(a.count)}</b><p class=\"muted\">${a.count==null?'Count not available from Brevo':'Current segment contacts'}</p><div class=\"right\"><button onclick=\"showAudienceContacts('${esc(a.key)}',0)\">View contacts</button><button onclick=\"showAudienceInfo('${esc(a.key)}')\">Segment rules</button><button onclick=\"mapAudience('${esc(a.key)}')\">Default for planner</button></div></section>`).join('')}</div><div class=\"notice\" style=\"margin-top:18px\">Choose either segment for an individual email. A template's B2C or Agent label controls the creative and media library, not the recipients. Verify that the chosen segment has the right consent and audience before sending.</div>`};\n  const prevSettings=settings;\n  settings=function(){let h=prevSettings();h=h.replace(/<div class=\"section\" style=\"margin-top:22px\"><h2>3 · Live delivery<\\/h2>[\\s\\S]*?<p class=\"totalnote\">Disabling Studio sending does not cancel campaigns already scheduled in Brevo\\. Manage existing schedules in Brevo\\.<\\/p>/,'<div class=\"section\" style=\"margin-top:22px\"><h2>3 · Delivery</h2></div><div class=\"notice\">Select the verified sender and Thai or 2026 segment in each campaign’s review screen. Each real send requires explicit approval. Nothing sends automatically.</div>');return h.replace('Map an active sender and both opted-in audiences','Choose the sender and recipient segment')};\n  sendDialog=function(c){\n    const opts=only();const preferred=opts.some(a=>a.key===c.audienceKey)?c.audienceKey:'';\n    const senders=(S.senders||[]).filter(a=>a.active===true);\n    modal(`<div class=\"section\"><h2>Review & publish</h2><button class=\"ghost\" onclick=\"closeModal()\">✕</button></div><p><strong>${esc(c.name)}</strong></p><p class=\"muted\">${human(c.date)} · ${esc(c.time)} ICT · ${esc(c.audience)} creative</p><div class=\"field\"><label>Recipient segment</label><select id=\"publishAudience\">${mappingOptions(preferred)}</select></div><div class=\"field\"><label>Verified Brevo sender</label><select id=\"publishSender\"><option value=\"\">Choose sender</option>${senders.map(a=>`<option value=\"${esc(a.id)}\" ${String(a.id)===String(S.settings.senderId)?'selected':''}>${esc(a.name||a.email)} · ${esc(a.email)}</option>`).join('')}</select></div><div class=\"field\"><label>Test recipient (optional)</label><input id=\"test\" type=\"email\" placeholder=\"Your test email address\"></div><label class=\"check\"><input type=\"checkbox\" id=\"approve\"> I reviewed the email, current offer details, links, images and timing.</label><label class=\"check\"><input type=\"checkbox\" id=\"audienceConfirmed\"> I confirm the selected segment is the intended permission-based marketing audience.</label><div id=\"publishStatus\" class=\"notice\">Saving to Brevo creates or updates a draft only. Send test sends only to the test address. Send now and Schedule deliver to the chosen segment after approval.</div><div class=\"actions\"><button onclick=\"publish('${esc(c.id)}','draft')\">Save to Brevo</button><button onclick=\"publish('${esc(c.id)}','test')\">Send test</button><button onclick=\"publish('${esc(c.id)}','schedule')\">Schedule</button><button class=\"primary\" onclick=\"publish('${esc(c.id)}','now')\">Send now</button></div>`);\n  };\n  publish=async function(id,action){\n    if(demo)return toast('Open the connected studio.');\n    const c=lookup(id),key=$('#publishAudience')?.value,sender=$('#publishSender')?.value,approved=$('#approve')?.checked===true,confirmed=$('#audienceConfirmed')?.checked===true,test=$('#test')?.value||'';\n    if(!only().some(a=>a.key===key))return toast('Select Thai or 2026.');\n    if(!S.senders.some(a=>a.active&&String(a.id)===sender))return toast('Select an active Brevo sender.');\n    if(action!=='draft'&&!approved)return toast('Confirm your email review.');\n    if(['now','schedule'].includes(action)&&!confirmed)return toast('Confirm recipient permission.');\n    if(action==='test'&&!/^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$/.test(test))return toast('Enter a valid test email.');\n    if(action==='schedule'&&new Date(c.date+'T'+c.time+':00+07:00')<=new Date())return toast('Choose a future schedule in the editor.');\n    const label=only().find(a=>a.key===key).name;\n    if(action!=='draft'&&!confirm(action==='test'?'Send one test to '+test+'?':(action==='now'?'SEND NOW to ':'SCHEDULE for '+human(c.date)+' '+c.time+' ICT to ')+label+'?'))return;\n    const buttons=[...$('#dialog').querySelectorAll('button')],status=$('#publishStatus');buttons.forEach(b=>b.disabled=true);\n    try{\n      if(status)status.textContent='Validating current campaign and public images…';\n      if(action!=='draft'){const error=await checkCampaignImages(linkedDraft(c));if(error)throw Error(error)}\n      if(status)status.textContent='Submitting to Brevo. Do not close or repeat the request.';\n      S=await api('publish',{id,action,approved,audienceConfirmed:confirmed,audienceKey:key,senderId:sender,test,v7Preflight:true,audienceOverrideApproved:true});\n      const updated=lookup(id);closeModal();render();toast(updated?.status==='Verify in Brevo'?'Delivery not confirmed. Check the existing campaign in Brevo before retrying.':'Brevo: '+(updated?.status||'saved')+(updated?.remoteId?' · #'+updated.remoteId:''));\n    }catch(e){if(status)status.textContent=e.message;toast(e.message)}finally{buttons.forEach(b=>b.disabled=false)}\n  };\n  approveWeek=async function(){toast('Open each reviewed campaign and choose its recipient segment and sender explicitly.')};\n  const oldDetailed=detailed;\n  detailed=async function(id){\n    await oldDetailed(id);\n    if(!loadedOriginal)return;\n    let g=loadedOriginal.stats?.globalStats||{};\n    const m=$('#reportMetrics');if(m)m.innerHTML=reportMetrics(g);\n    const target=$('#originalReport');if(target&&!Object.keys(g).length)target.insertAdjacentHTML('afterbegin','<div class=\"notice warn\">Brevo did not return usable aggregate delivery statistics for this campaign. Missing metrics are shown as —, not zero.</div>');\n    const item=S.remote.find(c=>String(c.remoteId)===String(id));if(item)item.stats=g;\n  };\n  Object.assign(layoutLabels,{'splash-poster':'Animated movie poster','story-feature':'Editorial feature','photo-journey':'Photo journey','family-postcard':'Family postcard','day-guide':'Day-out guide','partner-proposal':'Corporate proposal','partner-itinerary':'Travel itinerary','partner-bulletin':'Partner bulletin'});\n  const oldThumb=templateThumb;\n  templateThumb=function(t){\n    const p=CREATIVE.palettes[t.template==='Promotion'?'promotion':t.theme]||CREATIVE.palettes.park;\n    const src=currentPhoto(t.image),head=esc(libraryLang==='TH'?t.TH?.headline||t.headline:t.headline);\n    const mode=t.template==='Promotion'?'offer':t.layout;\n    return `<div class=\"new-thumb ${esc(mode||'story-feature')}\" style=\"--tpl:${esc(p[0])};--tplAccent:${esc(p[2])}\"><div class=\"nt-brand\">COLUMBIA PICTURES <b>AQUAVERSE</b></div><div class=\"nt-photo\"><img src=\"${esc(src)}\" alt=\"Aquaverse photograph\" loading=\"lazy\" onerror=\"this.hidden=true\"></div><div class=\"nt-copy\"><small>${esc(layoutLabels[mode]||mode||'Feature')}${src?.endsWith('.gif')?' · ANIMATED':''}</small><strong>${head}</strong><span>${esc(libraryLang==='TH'?t.TH?.cta||t.cta:t.cta)} →</span></div></div>`;\n  };\n  const oldTemplates=templates;\n  templates=function(){\n    const sent=(S.remote||[]).filter(c=>c.status==='Sent');\n    const panel=sent.length?`<section class=\"card\" style=\"margin-bottom:18px\"><div class=\"section\"><div><h2>Previously sent designs</h2><p class=\"muted\">Open the original Brevo email, or duplicate its exact HTML into a new unsent draft.</p></div></div><div class=\"grid split\">${sent.map(c=>`<article class=\"card\"><small>${human(c.date)} · Brevo #${esc(c.remoteId)}</small><h3>${esc(c.name)}</h3><div class=\"right\"><button onclick=\"openCampaign('${esc(c.id)}')\">Preview original</button><button onclick=\"duplicateSent('${esc(c.id)}')\">Reuse design</button></div></article>`).join('')}</div></section>`:'';\n    return panel+oldTemplates();\n  };\n  const css=document.createElement('style');\n  css.textContent=`.new-thumb{display:flex;flex-direction:column;height:270px;overflow:hidden;background:#fff;color:var(--tpl);border-radius:9px 9px 0 0}.nt-brand{background:var(--tpl);color:white;font-size:9px;letter-spacing:1px;padding:12px 14px;order:0}.nt-brand b{font-size:15px;display:block;letter-spacing:.6px}.nt-photo{height:117px;min-height:70px;overflow:hidden;order:1;background:var(--tpl)}.nt-photo img{width:100%;height:100%;object-fit:cover}.nt-copy{order:2;flex:1;padding:12px 14px;display:flex;flex-direction:column;gap:5px;overflow:hidden}.nt-copy small{font-size:9px;text-transform:uppercase;letter-spacing:.6px}.nt-copy strong{font-size:16px;line-height:1.18;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}.nt-copy span{font-size:10px;background:var(--tplAccent);color:var(--tpl);padding:5px 8px;font-weight:700;align-self:flex-start;margin-top:auto;border-radius:3px}.new-thumb.offer .nt-copy,.new-thumb.splash-poster .nt-copy{order:1;background:var(--tpl);color:#fff}.new-thumb.offer .nt-photo,.new-thumb.splash-poster .nt-photo{order:2;height:104px}.new-thumb.family-postcard{padding:9px;background:#f5eae1}.new-thumb.family-postcard .nt-brand{background:#fff;color:var(--tpl)}.new-thumb.family-postcard .nt-copy{background:#fff}.new-thumb.story-feature .nt-brand,.new-thumb.partner-bulletin .nt-brand{background:#fff;color:var(--tpl);border-bottom:3px solid var(--tplAccent)}.new-thumb.day-guide .nt-copy,.new-thumb.partner-itinerary .nt-copy{order:1;border-left:6px solid var(--tplAccent)}.new-thumb.day-guide .nt-photo,.new-thumb.partner-itinerary .nt-photo{order:2;height:95px}.new-thumb.partner-proposal .nt-copy{background:#e9f1f1}.new-thumb.photo-journey .nt-photo{height:155px}.new-thumb.photo-journey .nt-copy{padding:9px 14px}`;\n  document.head.appendChild(css);\n})();"
+
+# Release 10: actual campaign-level reporting, a strict segment allowlist,
+# per-campaign approval and animated creative formats.
+import json,os,re,sys,subprocess,pathlib
+from copy import deepcopy
+app=root/'app'/'Aquaverse-Email-Studio-V7'
+(app/'release_helpers.py').write_text(RELEASE_HELPERS,encoding='utf-8')
+def edit_file(name,fn):
+ p=app/name;old=p.read_text(encoding='utf-8');new=fn(old);assert new!=old,name;p.write_text(new,encoding='utf-8')
+def rep(s,a,b):
+ assert a in s,a[:180]
+ return s.replace(a,b,1)
+# Restrict the actual data returned and the recipient validation, not just the dropdown.
+def fix_sync(s):
+ s=rep(s,'import image_host','import image_host\nimport release_helpers as final')
+ a=s.index('def pages_segments():');b=s.index('def audience_record(',a)
+ s=s[:a]+"""def pages_segments():
+ items=[a for a in rows('contacts/segments','segments') if final.name_allowed(a)]
+ out=[]
+ for a in items:
+  try:
+   d=provider.brevo('segments/'+str(int(a['id'])))
+   if not final.name_allowed(d):continue
+   n=final.segment_count(d,int(a['id']));a={**a,**d,'contactCount':n}
+  except Exception as e:
+   print('SEGMENT_COUNT_UNAVAILABLE '+str(a.get('id')),flush=True)
+  out.append(a)
+ return out
+"""+s[b:]
+ s=rep(s,"  s=load0()\n  for m", "  s=load0()\n  s['audiences']=[a for a in s.get('audiences',[]) if final.permitted(a)]\n  for m")
+ s=rep(s,"  return s\n def classify", """  host=os.getenv('RENDER_EXTERNAL_HOSTNAME','aquaverse-email-studio-2027.onrender.com')
+  known={m.get('url') for m in s['media']}
+  for gif,group in [('movie-adventure','B2C'),('family-splash','B2C'),('weekend-wave','B2C'),('group-experience','Agents'),('event-venues','Agents')]:
+   url='https://'+host+'/media/'+gif+'.gif'
+   if url not in known:s['media'].append({'name':gif.replace('-',' ').title()+' · animated GIF','original':url,'url':url,'audience':group,'verified':True})
+  return s
+ def classify""")
+ s=rep(s,"  return sent\n def other_rows()", """  def individual(a):
+   try:
+    d=provider.brevo('emailCampaigns/'+str(int(a['id']))+'?statistics=globalStats&excludeHtmlContent=true')
+    if final.stats(d):a={**a,**d,'_verifiedReport':True}
+    elif final.stats(a):a={**a,'_verifiedReport':True}
+    else:a={**a,**d,'_verifiedReport':True}
+    g=final.stats(a)
+    print('CAMPAIGN_REPORT #'+str(a['id'])+' sent='+str(g.get('sent','unavailable'))+' delivered='+str(g.get('delivered','unavailable'))+' opens='+str(g.get('uniqueViews','unavailable'))+' clickers='+str(g.get('clickers','unavailable')),flush=True)
+   except Exception as e:print('CAMPAIGN_REPORT_UNAVAILABLE #'+str(a.get('id')),flush=True)
+   return a
+  with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:return list(pool.map(individual,sent))
+ def other_rows()""")
+ s=rep(s,"jobs={'Lists':lambda:rows('contacts/lists','lists'),'Segments':pages_segments", "jobs={'Segments':pages_segments")
+ s=rep(s,"if not item['stats'] and prior.get('stats'):item['stats']=prior['stats']", """if prior.get('reportVerified') and not a.get('_verifiedReport'):
+          item['stats']=prior.get('stats',{});item['reportVerified']=True
+         elif a.get('_verifiedReport'):item['reportVerified']=True
+         elif not item['stats'] and prior.get('stats'):item['stats']=prior['stats']""")
+ s=rep(s,"fresh.append(rec)","fresh.append(rec)\n         print('APPROVED_SEGMENT '+rec['name']+' count='+str(rec.get('count','unavailable')),flush=True)")
+ s=rep(s,"  if path=='sync':return launch_sync()","""  if path=='sync':return launch_sync()
+  if path in ('create-list','create-segment'):raise AppError('Only the existing Thai and 2026 segments are available in this workspace.')
+  if path=='settings':
+   with state_lock:
+    current=load()
+    for k in ('b2cAudience','agentAudience'):
+     if data.get(k):final.selected_segment(current,data[k])
+  if path=='publish':
+   with state_lock:
+    current=load()
+    c=ns['find'](current,data.get('id'))
+    final.selected_segment(current,data.get('audienceKey') or c.get('audienceKey'))
+""")
+ return s
+edit_file('hosted_fix.py',fix_sync)
+def fix_server(s):
+ s=rep(s,'import image_host','import image_host\nimport release_helpers as final')
+ s=rep(s,"st=(a.get('statistics') or {}).get('globalStats') or {}; recipients=", "st=final.stats(a); recipients=")
+ s=rep(s,"cfg['agentAudience'] and cfg['b2cAudience'] and cfg['agentAudience']!=cfg['b2cAudience']", "any(final.permitted(a) for a in s.get('audiences',[]))")
+ s=rep(s,"if not cfg['b2cAudience'] or not cfg['agentAudience'] or cfg['b2cAudience']==cfg['agentAudience'] or not {cfg['b2cAudience'],cfg['agentAudience']}<=valid:raise AppError('Map distinct permission-based customer and agent audiences first.')","if not any(final.permitted(a) for a in s['audiences']):raise AppError('No approved recipient segment available.')")
+ s=rep(s,"if cfg['b2cAudience'] and cfg['b2cAudience']==cfg['agentAudience']:raise AppError('B2C and Agents must use different audiences.')","if False:raise AppError('Invalid mapping.')")
+ a=s.index("   cfg=s['settings']; expected=",s.index("  elif path=='publish':"));b=s.index("   if c.get('template')=='Promotion'",a)
+ s=s[:a]+"""   cfg=s['settings'];key=data.get('audienceKey') or c.get('audienceKey')
+   final.selected_segment(s,key)
+   if mode in ('schedule','now','test') and data.get('approved') is not True:raise AppError('Explicit campaign approval required.')
+   if not provider.KEY or not s.get('syncAt') or s.get('syncError'):raise AppError('Verify the Brevo account first.')
+   sid=str(data.get('senderId') or cfg.get('senderId') or '')
+   sender=next((a for a in s['senders'] if str(a.get('id'))==sid and a.get('active') is True),None)
+   if not sender:raise AppError('Choose an active Brevo sender.')
+   if mode in ('schedule','now'):
+    if not provider.SEND_ENABLED:raise AppError('Live delivery is not enabled on the server.')
+    if data.get('audienceConfirmed') is not True:raise AppError('Confirm the permission-based recipient segment.')
+    final.selected_segment(s,key,verify=True)
+    if not any(str(a.get('id'))==sid and a.get('active') is True for a in provider.brevo('senders').get('senders',[])):raise AppError('The sender is not active in Brevo.')
+   c['audienceKey']=key
+   from planner import linked_media
+   linked_media(c,s)
+"""+s[b:]
+ s=rep(s,"if mode in ('schedule','now','test') and data.get('v7Preflight') is True:","if mode in ('schedule','now','test'):")
+ s=rep(s,"'authorized':can_send(s)","'authorized':bool(provider.SEND_ENABLED and data.get('approved') is True and data.get('audienceConfirmed') is True)")
+ s=rep(s,"rid=path.split('/')[-1]; report=provider.brevo('emailCampaigns/'+rid+'?excludeHtmlContent=false');return self.out({'stats':report.get('statistics',{}),","rid=path.split('/')[-1]; report,g,links=final.report(rid);return self.out({'stats':{'globalStats':g,'linksStats':links},")
+ return s
+edit_file('server.py',fix_server)
+# Persist a remote idempotency tag for every new campaign. If local free-host
+# storage disappears, refuse to create a duplicate remote campaign.
+def fix_delivery(s):
+ s=rep(s,"import email.policy","import email.policy\nimport hashlib")
+ s=rep(s,"if not re.fullmatch(r'\\d{1,20}',job): raise AppError('Invalid local draft ID.')","""if not re.fullmatch(r'\\d{1,20}',job): raise AppError('Invalid local draft ID.')
+    fingerprint=hashlib.sha256((job+'|'+str(aid)+'|'+str(c.get('name',''))).encode()).hexdigest()[:20]
+    payload['tag']='aquaverse-studio-'+fingerprint+'-'+('agents' if c.get('audience')=='Agents' else 'b2c')""")
+ s=rep(s,"        else:\n            db[job]={'pending':True};persist()","""        else:
+            existing=[x for x in pages('emailCampaigns','campaigns',50,5000,{'excludeHtmlContent':'true'}) if x.get('tag')==payload['tag']]
+            if existing:raise AppError('An existing matching Brevo campaign #'+str(existing[0]['id'])+' was found. Open it in Brevo rather than creating a duplicate.')
+            db[job]={'pending':True};persist()""")
+ return s
+edit_file('legacy.py',fix_delivery)
+# Build genuine, looping photographic GIFs from the existing approved park media.
+subprocess.run([sys.executable,'-m','pip','install','Pillow>=12,<13'],check=True)
+from PIL import Image,ImageOps
+groups={'movie-adventure':['ghostbusters','jumanji','slides'],'family-splash':['family','wavepool','park'],'weekend-wave':['wavepool','park-action','slides'],'group-experience':['group','team','corporate'],'event-venues':['venue','corporate','group']}
+for name,photos in groups.items():
+ frames=[]
+ for photo in photos:
+  with Image.open(app/'public-media'/(photo+'.jpg')) as im:
+   frames.append(ImageOps.fit(im.convert('RGB'),(620,350),method=Image.Resampling.LANCZOS).quantize(colors=96))
+ path=app/'public-media'/(name+'.gif')
+ frames[0].save(path,save_all=True,append_images=frames[1:],duration=[1800]*len(frames),loop=0,optimize=True)
+ with Image.open(path) as im:assert im.n_frames==3 and im.size==(620,350)
+ assert path.stat().st_size<1000000
+ print('ANIMATED_MEDIA_VERIFIED '+name+' '+str(path.stat().st_size)+' bytes',flush=True)
+# Serve exactly these GIF files without exposing authenticated API data.
+p=root/'start.py';s=p.read_text(encoding='utf-8')
+s=rep(s,"        if path.startswith('/media/'):","""        if path in {'/media/'+name+'.gif' for name in ('movie-adventure','family-splash','weekend-wave','group-experience','event-venues')}:
+            raw=(root/'public-media'/path.rsplit('/',1)[1]).read_bytes()
+            self.send_response(200)
+            self.send_header('Content-Type','image/gif')
+            self.send_header('Content-Length',str(len(raw)))
+            self.send_header('Cache-Control','public, max-age=86400')
+            self.send_header('X-Content-Type-Options','nosniff')
+            self.end_headers()
+            self.wfile.write(raw)
+            return
+        if path.startswith('/media/'):""")
+p.write_text(s,encoding='utf-8')
+# Give the existing long-form emails distinct compositional systems.
+p=app/'creative.json';D=json.loads(p.read_text(encoding='utf-8'))
+L=D['layouts'];base=L['rich-magazine']
+prefix=base.split('<tr><td class="pad" style="padding:20px 32px;',1)[0]
+footer_marker='<tr><td class="pad" style="padding:23px 32px;background:#f2f5f8'
+footer=footer_marker+base.split(footer_marker,1)[1]
+brand=lambda bg,fg:'<tr><td class="pad" style="padding:22px 30px;background:'+bg+';color:'+fg+';border-bottom:4px solid [[accent]]"><table role="presentation" width="100%"><tr><td>[[brand]]</td><td align="right" style="font-size:10px;font-weight:bold;letter-spacing:1px">[[edition]]</td></tr></table></td></tr>'
+def title(bg,fg,sub,alignment='left',size=41,price=False):
+ return '<tr><td class="pad" align="'+alignment+'" style="padding:32px 30px;background:'+bg+';color:'+fg+'"><div style="font-size:11px;font-weight:bold;letter-spacing:2px;color:'+('[[accent]]' if fg=='#ffffff' else '[[action]]')+'">[[eyebrow]]</div><h1 class="headline" style="font-size:'+str(size)+'px;line-height:1.13;margin:14px 0 0;color:'+fg+';letter-spacing:-.8px">[[headline]]</h1>'+('[[priceblock]]' if price else '')+'<p style="font-size:17px;line-height:1.6;color:'+sub+';margin:16px 0 0">[[preheader]]</p>[[herocta]]</td></tr>'
+def body(bg='#ffffff',pad=30):return '<tr><td class="pad" style="padding:28px '+str(pad)+'px 18px;background:'+bg+'">[[body]]</td></tr>'
+def ribbon(bg,fg):return '<tr><td class="pad" style="padding:15px 30px;background:'+bg+';color:'+fg+';font-size:12px;letter-spacing:1px;font-weight:bold;text-align:center">[[sectionlabel]]</td></tr>'
+end='<tr><td class="pad" style="padding:12px 30px 32px">[[secondarycta]][[terms]]</td></tr>'
+dark=brand('[[dark]]','#ffffff');white=brand('#ffffff','[[dark]]')
+hero=title('[[dark]]','#ffffff','#e8eef6',size=45)
+clean=title('#ffffff','[[dark]]','#334d65',size=39)
+L['splash-poster']=prefix+dark+hero+'[[photo]]'+ribbon('[[accent]]','[[dark]]')+body()+'[[extras]]'+end+footer
+L['story-feature']=prefix+white+'[[photo]]'+clean+body('#f2f7fa')+'[[extras]]'+end+footer
+L['photo-journey']=prefix+dark+'[[photo]]'+title('[[dark]]','#ffffff','#f2f6fc',size=33)+body()+ribbon('[[accent]]','[[dark]]')+'[[extras]]'+end+footer
+L['family-postcard']=prefix+white+title('#fff6ea','[[dark]]','#4b5264','center',38)+'[[photo]]'+body('#fff6ea')+'[[extras]]'+end+footer
+L['day-guide']=prefix+white+title('#edf5f7','[[dark]]','#36556b',size=37)+ribbon('[[dark]]','#ffffff')+body()+'[[photo]]'+'[[extras]]'+end+footer
+L['partner-proposal']=prefix+dark+clean+'[[photo]]'+body('#eef5f3')+'[[featureblock]]'+'[[extras]]'+end+footer
+L['partner-itinerary']=prefix+white+title('#edf4f1','[[dark]]','#36556b',size=36)+body()+'[[photo]]'+'[[featureblock]]'+ribbon('[[dark]]','#ffffff')+'[[extras]]'+end+footer
+L['partner-bulletin']=prefix+white+'[[photo]]'+title('#ffffff','[[dark]]','#36556b',size=34)+ribbon('[[accent]]','[[dark]]')+body()+'[[extras]]'+'[[featureblock]]'+end+footer
+L['offer']=prefix+dark+title('[[dark]]','#ffffff','#e8eef6',size=45,price=True)+'[[photo]]'+ribbon('[[accent]]','[[dark]]')+body()+'[[extras]]'+end+footer
+D['html']=L['story-feature']
+host=os.getenv('RENDER_EXTERNAL_HOSTNAME','aquaverse-email-studio-2027.onrender.com')
+gifbase='https://'+host+'/media/'
+manifest=json.loads((app/'image-manifest.json').read_text())
+sources={k:u for u,k in manifest['sources'].items()}
+for i,t in enumerate(D['topics']):
+ k=t.get('baseKey',t['key']);week=t.get('week',i+1);agent=t['audience']=='Agents'
+ if t['template']=='Promotion':t['layout']='offer'
+ elif agent:t['layout']=['partner-proposal','partner-itinerary','partner-bulletin'][week%3]
+ elif k in ('family','parent-day','birthday','valentine','school-holiday'):t['layout']='family-postcard'
+ elif k in ('visit-guide','thrill-guide','long-weekend','summer'):t['layout']='day-guide'
+ else:t['layout']=['splash-poster','story-feature','photo-journey'][week%3]
+ # Animated variants are genuine GIFs, not CSS animation. Keep a relevant
+ # static first frame, with plain-text offer details for non-animating clients.
+ gif=None
+ if t['layout']=='splash-poster' or (t['template']=='Promotion' and i%2==0):
+  gif='movie-adventure' if t['theme'] in ('ghost','jumanji') else 'weekend-wave'
+ elif t['layout']=='family-postcard' and week%2==0:gif='family-splash'
+ elif agent and week%3==0:gif='event-venues' if k in ('agent-corporate','agent-mice','agent-team') else 'group-experience'
+ if gif:
+  t['image']=gifbase+gif+'.gif'
+  t['TH'].pop('image',None)
+  t['label']+=' · Animated'
+  t['imageAlt']='Aquaverse movie-inspired park photography'
+ # Visually vary additional rows rather than repeating white text blocks.
+ for v in (t,t['TH']):
+  b=json.loads(v['blocks'])
+  # Preserve content; give photo-journeys an earlier image and guides a
+  # practical lead-in. Reorder only within the prewritten content.
+  if t['layout']=='photo-journey' and len(b)>=2:b[0],b[1]=b[1],b[0]
+  if t['layout']=='day-guide' and len(b)>=7:b[0],b[6]=b[6],b[0]
+  v['blocks']=json.dumps(b,ensure_ascii=False,separators=(',',':'))
+p.write_text(json.dumps(D,ensure_ascii=False,separators=(',',':')),encoding='utf-8')
+def fix_index(s):
+ a=s.index('const CREATIVE=')+len('const CREATIVE=')
+ _,n=json.JSONDecoder().raw_decode(s[a:]);s=s[:a]+json.dumps(D,ensure_ascii=False,separators=(',',':')).replace('</','<\\/')+s[a+n:]
+ marker="init();document.addEventListener('keydown'"
+ s=rep(s,marker,FINAL_UI+"\n"+marker)
+ return s
+edit_file('index.html',fix_index)
+# Check the real modules against deterministic provider fixtures. No writes to
+# the user's Brevo account during build.
+test=r'''
+import json,os,tempfile,pathlib
+import server,legacy,release_helpers as f
+from creative import DATA,creative,render
+from html.parser import HTMLParser
+server.STATE=pathlib.Path(tempfile.mkdtemp())/'state.json'
+legacy.KEY='fixture';legacy.SEND_ENABLED=True
+calls=[]
+global_stats={'sent':4100,'delivered':4050,'uniqueViews':1700,'clickers':115,'hardBounces':22,'softBounces':28}
+def fixture(path,method='GET',data=None):
+ calls.append((path,method));assert method=='GET'
+ q=path.split('?')[0]
+ if q=='account':return {'email':'fixture@example.com','companyName':'Fixture'}
+ if q=='contacts/segments':return {'segments':[{'id':17,'segmentName':'Thai'},{'id':18,'segmentName':'2026'},{'id':19,'segmentName':'Other'}]}
+ if q=='segments/17':return {'id':17,'segmentName':'Thai','contactCount':4100,'countStatus':'computed'}
+ if q=='segments/18':return {'id':18,'segmentName':'2026','contactCount':9000,'countStatus':'computed'}
+ if q=='senders':return {'senders':[{'id':1,'email':'fixture@example.com','active':True}]}
+ if q=='emailCampaigns':return {'campaigns':[{'id':11,'status':'sent','subject':'Report fixture','statistics':{'globalStats':{'sent':0,'delivered':0}}}]}
+ if q=='emailCampaigns/11':return {'id':11,'status':'sent','subject':'Report fixture','statistics':{'globalStats':global_stats}}
+ raise AssertionError(path)
+legacy.brevo=fixture
+r=server.sync()
+assert {a['name'] for a in r['audiences']}=={'Thai','2026'},r['audiences']
+assert r['remote'][0]['stats']['sent']==4100,r['remote']
+assert all(a['count']>0 for a in r['audiences'])
+assert f.stats({'status':'sent','statistics':{'globalStats':{'sent':0}}})=={}
+assert f.report(11)[1]['delivered']==4050
+assert f.selected_segment(r,'segment:17',verify=True)==4100
+try:f.selected_segment(r,'list:17');raise AssertionError('list allowed')
+except legacy.AppError:pass
+assert len({t['layout'] for t in DATA['topics']})>=8
+assert sum(t['image'].endswith('.gif') for t in DATA['topics'])>=20
+for t in DATA['topics']:
+ for lang in ('EN','TH'):
+  h=render(creative(t['audience'],0,lang,t['key']))
+  assert '{{ unsubscribe }}' in h and '[[extras]]' not in h and len(h.encode())<100000
+assert all(m=='GET' for _,m in calls)
+print('FINAL_WORKFLOW_VERIFIED: two segments only; individual positive report preserved over empty list statistics; 9 creative layouts; animated GIFs; zero Brevo writes.',flush=True)
+'''
+subprocess.run([sys.executable,'-c',test],cwd=app,check=True)
