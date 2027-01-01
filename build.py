@@ -240,7 +240,7 @@ manifest=json.loads((app/'image-manifest.json').read_text())
 sources={k:u for u,k in manifest['sources'].items()}
 for i,t in enumerate(D['topics']):
  k=t.get('baseKey',t['key']);week=t.get('week',i+1);agent=t['audience']=='Agents'
- if t['template']=='Promotion':t['layout']='offer'
+ if t.get('template')=='Promotion':t['layout']='offer'
  elif agent:t['layout']=['partner-proposal','partner-itinerary','partner-bulletin'][week%3]
  elif k in ('family','parent-day','birthday','valentine','school-holiday'):t['layout']='family-postcard'
  elif k in ('visit-guide','thrill-guide','long-weekend','summer'):t['layout']='day-guide'
@@ -248,8 +248,8 @@ for i,t in enumerate(D['topics']):
  # Animated variants are genuine GIFs, not CSS animation. Keep a relevant
  # static first frame, with plain-text offer details for non-animating clients.
  gif=None
- if t['layout']=='splash-poster' or (t['template']=='Promotion' and i%2==0):
-  gif='movie-adventure' if t['theme'] in ('ghost','jumanji') else 'weekend-wave'
+ if t['layout']=='splash-poster' or (t.get('template')=='Promotion' and i%2==0):
+  gif='movie-adventure' if t.get('theme') in ('ghost','jumanji') else 'weekend-wave'
  elif t['layout']=='family-postcard' and week%2==0:gif='family-splash'
  elif agent and week%3==0:gif='event-venues' if k in ('agent-corporate','agent-mice','agent-team') else 'group-experience'
  if gif:
